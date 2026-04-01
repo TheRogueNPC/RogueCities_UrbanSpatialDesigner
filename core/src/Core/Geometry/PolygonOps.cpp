@@ -1,16 +1,21 @@
 #include "RogueCity/Core/Geometry/PolygonOps.hpp"
-#include <clipper2/clipper.h>
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <functional>
 
+#ifdef ROGUECITY_USE_CLIPPER2
+#include <clipper2/clipper.h>
+#endif
+
 namespace RogueCity::Core::Geometry {
 
 namespace {
 
+#ifdef ROGUECITY_USE_CLIPPER2
 constexpr double kClipperScale = 1000.0; // 1mm resolution contract
 constexpr double kClipperInvScale = 1.0 / kClipperScale;
+#endif
 constexpr double kDefaultEpsilon = 1e-6;
 
 [[nodiscard]] bool IsFinite(const Vec2& v) {
@@ -130,6 +135,7 @@ void RemoveCollinearVertices(std::vector<Vec2>& vertices, double epsilon) {
   return Vec2(cx * factor, cy * factor);
 }
 
+#ifdef ROGUECITY_USE_CLIPPER2
 [[nodiscard]] Clipper2Lib::Point64 ToClipperPoint(const Vec2& v) {
   return Clipper2Lib::Point64(
       static_cast<int64_t>(std::llround(v.x * kClipperScale)),
@@ -150,6 +156,7 @@ void RemoveCollinearVertices(std::vector<Vec2>& vertices, double epsilon) {
   }
   return path;
 }
+#endif
 
 [[nodiscard]] double TotalArea(const std::vector<Polygon>& polygons) {
   double area = 0.0;
@@ -159,6 +166,7 @@ void RemoveCollinearVertices(std::vector<Vec2>& vertices, double epsilon) {
   return area;
 }
 
+#ifdef ROGUECITY_USE_CLIPPER2
 [[nodiscard]] std::vector<Polygon> ExtractPolygons(
     const Clipper2Lib::Paths64& paths,
     double epsilon) {
@@ -177,6 +185,7 @@ void RemoveCollinearVertices(std::vector<Vec2>& vertices, double epsilon) {
   }
   return result;
 }
+#endif
 
 [[nodiscard]] std::vector<Polygon> ClipPolygonsImpl(
     const Polygon& subject,
@@ -192,6 +201,7 @@ void RemoveCollinearVertices(std::vector<Vec2>& vertices, double epsilon) {
     return {subject_input};
   }
 
+#ifdef ROGUECITY_USE_CLIPPER2
   Clipper2Lib::Clipper64 clipper;
   clipper.AddSubject({ToClipperPath(subject_input)});
   clipper.AddClip({ToClipperPath(clip_input)});
@@ -201,6 +211,10 @@ void RemoveCollinearVertices(std::vector<Vec2>& vertices, double epsilon) {
       Clipper2Lib::FillRule::NonZero,
       solution);
   return ExtractPolygons(solution, epsilon);
+#else
+  // Fallback if Clipper2 is unavailable
+  return {subject_input};
+#endif
 }
 
 [[nodiscard]] std::vector<Polygon> DifferencePolygonsImpl(
@@ -217,6 +231,7 @@ void RemoveCollinearVertices(std::vector<Vec2>& vertices, double epsilon) {
     return {subject_input};
   }
 
+#ifdef ROGUECITY_USE_CLIPPER2
   Clipper2Lib::Clipper64 clipper;
   clipper.AddSubject({ToClipperPath(subject_input)});
   clipper.AddClip({ToClipperPath(clip_input)});
@@ -226,11 +241,16 @@ void RemoveCollinearVertices(std::vector<Vec2>& vertices, double epsilon) {
       Clipper2Lib::FillRule::NonZero,
       solution);
   return ExtractPolygons(solution, epsilon);
+#else
+  return {subject_input};
+#endif
 }
 
 [[nodiscard]] std::vector<Polygon> UnionPolygonsImpl(
     const std::vector<Polygon>& polygons,
     double epsilon) {
+  const std::vector<Polygon> input_polys = polygons;
+#ifdef ROGUECITY_USE_CLIPPER2
   Clipper2Lib::Paths64 subject_paths;
   subject_paths.reserve(polygons.size());
   for (const Polygon& poly : polygons) {
@@ -251,8 +271,12 @@ void RemoveCollinearVertices(std::vector<Vec2>& vertices, double epsilon) {
       Clipper2Lib::FillRule::NonZero,
       solution);
   return ExtractPolygons(solution, epsilon);
+#else
+  return input_polys;
+#endif
 }
 
+#ifdef ROGUECITY_USE_CLIPPER2
 void EnsureOrientation(Clipper2Lib::Path64& path, bool want_positive) {
   if (path.size() < 3u) {
     return;
@@ -294,12 +318,6 @@ void EnsureOrientation(Clipper2Lib::Path64& path, bool want_positive) {
     polygon.vertices.push_back(FromClipperPoint(pt));
   }
   return SanitizePolygon(polygon, epsilon);
-}
-
-[[nodiscard]] Clipper2Lib::Paths64 BuildRegionSubjectPaths(
-    const PolygonRegion& region,
-    double epsilon) {
-  return BuildRegionClipPaths(region, epsilon);
 }
 
 [[nodiscard]] std::vector<PolygonRegion> ExtractRegions(
@@ -346,22 +364,6 @@ void EnsureOrientation(Clipper2Lib::Path64& path, bool want_positive) {
   return regions;
 }
 
-[[nodiscard]] std::vector<Polygon> FlattenRegions(const std::vector<PolygonRegion>& regions) {
-  std::vector<Polygon> polygons;
-  size_t reserve_count = 0;
-  for (const PolygonRegion& region : regions) {
-    reserve_count += 1u + region.holes.size();
-  }
-  polygons.reserve(reserve_count);
-  for (const PolygonRegion& region : regions) {
-    polygons.push_back(region.outer);
-    for (const Polygon& hole : region.holes) {
-      polygons.push_back(hole);
-    }
-  }
-  return polygons;
-}
-
 [[nodiscard]] std::vector<PolygonRegion> ExecuteRegionOp(
     const Clipper2Lib::Paths64& subject_paths,
     const Clipper2Lib::Paths64& clip_paths,
@@ -379,6 +381,23 @@ void EnsureOrientation(Clipper2Lib::Path64& path, bool want_positive) {
   clipper.Execute(clip_type, Clipper2Lib::FillRule::NonZero, tree);
   return ExtractRegions(tree, epsilon);
 }
+#endif
+
+[[nodiscard]] std::vector<Polygon> FlattenRegions(const std::vector<PolygonRegion>& regions) {
+  std::vector<Polygon> polygons;
+  size_t reserve_count = 0;
+  for (const PolygonRegion& region : regions) {
+    reserve_count += 1u + region.holes.size();
+  }
+  polygons.reserve(reserve_count);
+  for (const PolygonRegion& region : regions) {
+    polygons.push_back(region.outer);
+    for (const Polygon& hole : region.holes) {
+      polygons.push_back(hole);
+    }
+  }
+  return polygons;
+}
 
 } // namespace
 
@@ -391,6 +410,7 @@ std::vector<Polygon> PolygonOps::InsetPolygon(const Polygon& poly, double insetA
     return {input};
   }
 
+#ifdef ROGUECITY_USE_CLIPPER2
   const double scaled_delta = -insetAmount * kClipperScale;
   const Clipper2Lib::Paths64 solution = Clipper2Lib::InflatePaths(
       {ToClipperPath(input)},
@@ -398,6 +418,9 @@ std::vector<Polygon> PolygonOps::InsetPolygon(const Polygon& poly, double insetA
       Clipper2Lib::JoinType::Miter,
       Clipper2Lib::EndType::Polygon);
   return ExtractPolygons(solution, kDefaultEpsilon);
+#else
+  return {input};
+#endif
 }
 
 std::vector<Polygon> PolygonOps::ClipPolygons(const Polygon& subject, const Polygon& clip) {
@@ -412,6 +435,7 @@ std::vector<Polygon> PolygonOps::ClipPolygons(
     return {};
   }
 
+#ifdef ROGUECITY_USE_CLIPPER2
   const PolygonRegion region_input = SimplifyRegion(clipRegion, kDefaultEpsilon);
   if (!IsUsable(region_input.outer, kDefaultEpsilon)) {
     return {};
@@ -420,6 +444,9 @@ std::vector<Polygon> PolygonOps::ClipPolygons(
   PolygonRegion subject_region{};
   subject_region.outer = subject_input;
   return FlattenRegions(ClipRegions(subject_region, region_input));
+#else
+  return {subject_input};
+#endif
 }
 
 std::vector<Polygon> PolygonOps::DifferencePolygons(const Polygon& subject, const Polygon& clip) {
@@ -434,6 +461,7 @@ std::vector<Polygon> PolygonOps::DifferencePolygons(
     return {};
   }
 
+#ifdef ROGUECITY_USE_CLIPPER2
   const PolygonRegion region_input = SimplifyRegion(clipRegion, kDefaultEpsilon);
   if (!IsUsable(region_input.outer, kDefaultEpsilon)) {
     return {subject_input};
@@ -442,6 +470,9 @@ std::vector<Polygon> PolygonOps::DifferencePolygons(
   PolygonRegion subject_region{};
   subject_region.outer = subject_input;
   return FlattenRegions(DifferenceRegions(subject_region, region_input));
+#else
+  return {subject_input};
+#endif
 }
 
 std::vector<Polygon> PolygonOps::UnionPolygons(const std::vector<Polygon>& polygons) {
@@ -451,6 +482,7 @@ std::vector<Polygon> PolygonOps::UnionPolygons(const std::vector<Polygon>& polyg
 std::vector<PolygonRegion> PolygonOps::ClipRegions(
     const PolygonRegion& subjectRegion,
     const PolygonRegion& clipRegion) {
+#ifdef ROGUECITY_USE_CLIPPER2
   const PolygonRegion subject_input = SimplifyRegion(subjectRegion, kDefaultEpsilon);
   if (!IsUsable(subject_input.outer, kDefaultEpsilon)) {
     return {};
@@ -461,7 +493,7 @@ std::vector<PolygonRegion> PolygonOps::ClipRegions(
   }
 
   const Clipper2Lib::Paths64 subject_paths =
-      BuildRegionSubjectPaths(subject_input, kDefaultEpsilon);
+      BuildRegionClipPaths(subject_input, kDefaultEpsilon);
   const Clipper2Lib::Paths64 clip_paths =
       BuildRegionClipPaths(clip_input, kDefaultEpsilon);
   return ExecuteRegionOp(
@@ -469,11 +501,15 @@ std::vector<PolygonRegion> PolygonOps::ClipRegions(
       clip_paths,
       Clipper2Lib::ClipType::Intersection,
       kDefaultEpsilon);
+#else
+  return {subjectRegion};
+#endif
 }
 
 std::vector<PolygonRegion> PolygonOps::DifferenceRegions(
     const PolygonRegion& subjectRegion,
     const PolygonRegion& clipRegion) {
+#ifdef ROGUECITY_USE_CLIPPER2
   const PolygonRegion subject_input = SimplifyRegion(subjectRegion, kDefaultEpsilon);
   if (!IsUsable(subject_input.outer, kDefaultEpsilon)) {
     return {};
@@ -484,7 +520,7 @@ std::vector<PolygonRegion> PolygonOps::DifferenceRegions(
   }
 
   const Clipper2Lib::Paths64 subject_paths =
-      BuildRegionSubjectPaths(subject_input, kDefaultEpsilon);
+      BuildRegionClipPaths(subject_input, kDefaultEpsilon);
   const Clipper2Lib::Paths64 clip_paths =
       BuildRegionClipPaths(clip_input, kDefaultEpsilon);
   return ExecuteRegionOp(
@@ -492,9 +528,13 @@ std::vector<PolygonRegion> PolygonOps::DifferenceRegions(
       clip_paths,
       Clipper2Lib::ClipType::Difference,
       kDefaultEpsilon);
+#else
+  return {subjectRegion};
+#endif
 }
 
 std::vector<PolygonRegion> PolygonOps::UnionRegions(const std::vector<PolygonRegion>& regions) {
+#ifdef ROGUECITY_USE_CLIPPER2
   Clipper2Lib::Paths64 subject_paths;
   for (const PolygonRegion& raw_region : regions) {
     const PolygonRegion region = SimplifyRegion(raw_region, kDefaultEpsilon);
@@ -502,7 +542,7 @@ std::vector<PolygonRegion> PolygonOps::UnionRegions(const std::vector<PolygonReg
       continue;
     }
     const Clipper2Lib::Paths64 region_paths =
-        BuildRegionSubjectPaths(region, kDefaultEpsilon);
+        BuildRegionClipPaths(region, kDefaultEpsilon);
     subject_paths.insert(
         subject_paths.end(),
         region_paths.begin(),
@@ -513,6 +553,9 @@ std::vector<PolygonRegion> PolygonOps::UnionRegions(const std::vector<PolygonReg
       {},
       Clipper2Lib::ClipType::Union,
       kDefaultEpsilon);
+#else
+  return regions;
+#endif
 }
 
 Polygon PolygonOps::SimplifyPolygon(const Polygon& poly, double epsilon) {
@@ -544,11 +587,13 @@ PolygonRegion PolygonOps::SimplifyRegion(const PolygonRegion& region, double eps
     if (!IsFinite(center)) {
       continue;
     }
+#ifdef ROGUECITY_USE_CLIPPER2
     const Clipper2Lib::PointInPolygonResult pip =
         Clipper2Lib::PointInPolygon(ToClipperPoint(center), ToClipperPath(simplified.outer));
     if (pip == Clipper2Lib::PointInPolygonResult::IsOutside) {
       continue;
     }
+#endif
 
     bool overlaps_existing = false;
     for (const Polygon& existing_hole : simplified.holes) {

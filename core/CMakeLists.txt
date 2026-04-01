@@ -81,6 +81,7 @@ if(NOT TARGET Clipper2)
             "${CLIPPER2_SRC_DIR}/clipper.rectclip.cpp"
             "${CLIPPER2_SRC_DIR}/clipper.triangulation.cpp"
         )
+        target_compile_definitions(RogueCityCore PUBLIC ROGUECITY_USE_CLIPPER2=1)
     endif()
 endif()
 
