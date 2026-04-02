@@ -75,8 +75,17 @@ int main() {
 
     {
         StableIDRegistry malformed{};
+        // next=abc already tested
         assert(!malformed.Deserialize("next=abc\n"));
+        // Out of range U64
+        assert(!malformed.Deserialize("next=18446744073709551616\n"));
+        // Partially numeric
+        assert(!malformed.Deserialize("next=123abc\n"));
+        // Malformed map
         assert(!malformed.Deserialize("map=2,1\n"));
+        assert(!malformed.Deserialize("map=2,1,abc,1\n"));
+        // Malformed alias
+        assert(!malformed.Deserialize("alias=123,def\n"));
     }
 
     std::vector<VpProbeData> probes;
